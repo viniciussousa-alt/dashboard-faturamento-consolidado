@@ -56,6 +56,17 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);fon
 .filtros{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:16px;margin-bottom:24px}
 .filtro{display:flex;flex-direction:column;gap:4px}
 .filtro label{font-size:12px;color:var(--text-2);font-weight:500}
+.ms{position:relative}
+.ms-btn{font-family:inherit;font-size:14px;padding:8px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);color:var(--text);min-width:220px;display:flex;justify-content:space-between;gap:8px;cursor:pointer;text-align:left}
+.ms-painel{position:absolute;top:calc(100% + 4px);left:0;z-index:30;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:0 8px 24px rgba(0,0,0,.15);padding:12px;width:340px;max-width:calc(100vw - 32px);max-height:420px;overflow:auto}
+.ms-atalhos{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px}
+.ms-atalhos button,.ms-ano-tit{font-family:inherit;font-size:12px;font-weight:500;padding:4px 10px;border-radius:var(--r-full);border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer}
+.ms-ano{margin-bottom:12px}
+.ms-ano-tit{display:inline-flex;gap:6px;align-items:center;margin-bottom:6px;font-weight:600}
+.ms-meses{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.ms-mes{font-family:inherit;font-size:12px;padding:6px 0;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer}
+.ms-mes[aria-pressed="true"],.ms-ano-tit[aria-pressed="true"]{background:var(--brand-700);border-color:var(--brand-700);color:var(--g900)}
+.ms-mes[aria-pressed="mixed"],.ms-ano-tit[aria-pressed="mixed"]{background:var(--brand-100);border-color:var(--brand-700);color:var(--g900)}
 .filtro select{font-family:inherit;font-size:14px;padding:8px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);color:var(--text);min-width:140px;max-width:260px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:16px;min-width:0}
@@ -119,8 +130,12 @@ tr.total td{font-weight:600;background:var(--surface-2)}
   <div id="aviso"></div>
 
   <section class="filtros">
-    <div class="filtro"><label for="fIni">De</label><select id="fIni"></select></div>
-    <div class="filtro"><label for="fFim">Até</label><select id="fFim"></select></div>
+    <div class="filtro"><label for="msBtn">Período</label>
+      <div class="ms" id="ms">
+        <button class="ms-btn" id="msBtn" aria-haspopup="true" aria-expanded="false"><span id="msTxt">–</span><span aria-hidden="true">▾</span></button>
+        <div class="ms-painel" id="msPainel" hidden></div>
+      </div>
+    </div>
     <div class="filtro" id="boxTipo"><label for="fTipo" id="lblTipo">Operação</label><select id="fTipo"></select></div>
     <div class="filtro"><label for="fDim" id="lblDim">Cliente</label><select id="fDim"></select></div>
     <div class="filtro"><label for="fStatus">Status</label>
@@ -279,7 +294,7 @@ function normalizarEDSP(txt){
 
 /* ===================== Estado ===================== */
 let DADOS={SFS:[],EDSP:[]}, carregado=false, charts=[];
-const estado={modo:'CONS', ini:null, fim:null, tipo:'', dim:'', status:''};
+const estado={modo:'CONS', sel:null, tipo:'', dim:'', status:''};
 try{ const m=localStorage.getItem('fat_modo'); if(['SFS','EDSP','CONS'].includes(m)) estado.modo=m; }catch(e){}
 
 const base = () => estado.modo==='SFS'?DADOS.SFS : estado.modo==='EDSP'?DADOS.EDSP : DADOS.SFS.concat(DADOS.EDSP);
@@ -296,17 +311,46 @@ function opcoes(sel,valores,todos,atual){
   sel.innerHTML=(todos?`<option value="">${todos}</option>`:'')+valores.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');
   sel.value=valores.includes(atual)?atual:'';
 }
+/* ===== Período em múltipla seleção ===== */
+let MESES_DISP=[], ULTIMOS12=[];
+const contiguo = ms => ms.every((m,i)=>i===0||mesAnt(m)===ms[i-1]);
+function textoPeriodo(){
+  const ms=[...estado.sel].sort((a,b)=>a-b);
+  if(!ms.length) return 'Nenhum mês';
+  if(ms.length===1) return rotuloMes(ms[0]);
+  const anos=[...new Set(ms.map(m=>Math.floor(m/100)))];
+  if(anos.length===1&&ms.length===MESES_DISP.filter(m=>Math.floor(m/100)===anos[0]).length&&ms.length>1) return 'Ano '+anos[0]+' ('+ms.length+' meses)';
+  if(contiguo(ms)) return rotuloMes(ms[0])+' – '+rotuloMes(ms[ms.length-1])+' ('+ms.length+' meses)';
+  return ms.length+' meses selecionados';
+}
+function montarPeriodo(){
+  $('msTxt').textContent=textoPeriodo();
+  const anos=[...new Set(MESES_DISP.map(m=>Math.floor(m/100)))].sort((a,b)=>b-a);
+  const estadoGrupo=lista=>{ const n=lista.filter(m=>estado.sel.has(m)).length; return n===0?'false':n===lista.length?'true':'mixed'; };
+  $('msPainel').innerHTML=`<div class="ms-atalhos"><button data-at="12m">Últimos 12 meses</button><button data-at="todos">Todos</button><button data-at="limpar">Limpar</button></div>`+
+    anos.map(a=>{ const ms=MESES_DISP.filter(m=>Math.floor(m/100)===a);
+      return `<div class="ms-ano"><button class="ms-ano-tit" data-ano="${a}" aria-pressed="${estadoGrupo(ms)}">${a}</button><div class="ms-meses">`+
+        Array.from({length:12},(_,i)=>{ const k=a*100+i+1; return ms.includes(k)?`<button class="ms-mes" data-mes="${k}" aria-pressed="${estado.sel.has(k)}">${MESES[i]}</button>`:`<span></span>`; }).join('')+`</div></div>`; }).join('');
+}
+function alternarPeriodo(alvo){
+  if(alvo.dataset.mes){ const k=+alvo.dataset.mes; estado.sel.has(k)?estado.sel.delete(k):estado.sel.add(k); }
+  else if(alvo.dataset.ano){ const ms=MESES_DISP.filter(m=>Math.floor(m/100)===+alvo.dataset.ano); const todos=ms.every(m=>estado.sel.has(m)); ms.forEach(m=>todos?estado.sel.delete(m):estado.sel.add(m)); }
+  else if(alvo.dataset.at==='12m') estado.sel=new Set(ULTIMOS12);
+  else if(alvo.dataset.at==='todos') estado.sel=new Set(MESES_DISP);
+  else if(alvo.dataset.at==='limpar') estado.sel=new Set();
+  else return;
+  montarPeriodo(); render();
+}
+
 function montarFiltros(){
   document.querySelectorAll('.segmento button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.modo===estado.modo));
   const ls=base();
   const meses=[...new Set(ls.map(l=>l.mes))].sort((a,b)=>a-b);
   const atual=chaveMes(hoje()), validos=meses.filter(m=>m<=atual);
-  if(!validos.length){ $('fIni').innerHTML=''; $('fFim').innerHTML=''; return; }
-  const ult=validos[validos.length-1];
-  if(!estado.fim||!meses.includes(estado.fim)) estado.fim=ult;
-  if(!estado.ini||!meses.includes(estado.ini)){ const i=Math.max(0,validos.indexOf(ult)-11); estado.ini=validos[i]; }
-  $('fIni').innerHTML=meses.map(m=>`<option value="${m}">${rotuloMes(m)}</option>`).join(''); $('fIni').value=estado.ini;
-  $('fFim').innerHTML=meses.map(m=>`<option value="${m}">${rotuloMes(m)}</option>`).join(''); $('fFim').value=estado.fim;
+  MESES_DISP=meses; ULTIMOS12=validos.slice(-12);
+  if(estado.sel) estado.sel=new Set([...estado.sel].filter(m=>meses.includes(m)));
+  if(!estado.sel||!estado.sel.size) estado.sel=new Set(ULTIMOS12);
+  montarPeriodo();
   const tipos=[...new Set(ls.map(l=>l.op))].sort();
   $('boxTipo').style.display = tipos.length>1 ? '' : 'none';
   $('lblTipo').textContent = estado.modo==='EDSP' ? 'Tipo' : 'Operação';
@@ -346,10 +390,14 @@ function spark(cv,labels,vals,f){
 function render(){
   destruir();
   if(!carregado) return;
-  if(estado.ini>estado.fim){ [estado.ini,estado.fim]=[estado.fim,estado.ini]; $('fIni').value=estado.ini; $('fFim').value=estado.fim; }
-  const meses=mesesEntre(estado.ini,estado.fim), n=meses.length;
-  const pFim=mesAnt(estado.ini); let pIni=pFim; for(let i=1;i<n;i++) pIni=mesAnt(pIni);
-  const filt=filtrarSemPeriodo(), atual=noPeriodo(filt,estado.ini,estado.fim), ant=noPeriodo(filt,pIni,pFim);
+  const meses=[...estado.sel].sort((a,b)=>a-b), n=meses.length;
+  if(!n){ $('kpis').innerHTML='<div class="card vazio" style="grid-column:1/-1">Selecione ao menos um mês no filtro Período.</div>'; ['matriz','abertos'].forEach(id=>$(id).innerHTML=''); $('insights').innerHTML=''; return; }
+  // Comparação: meses seguidos → mesmo nº de meses imediatamente antes; meses avulsos → mesmos meses do ano anterior.
+  let comp, rotuloComp;
+  if(contiguo(meses)){ comp=[]; let p=meses[0]; for(let i=0;i<n;i++){ p=mesAnt(p); comp.push(p); } rotuloComp=n>1?'vs. '+n+' meses anteriores':'vs. mês anterior'; }
+  else { comp=meses.map(m=>m-100); rotuloComp='vs. mesmos meses do ano anterior'; }
+  const selSet=new Set(meses), compSet=new Set(comp);
+  const filt=filtrarSemPeriodo(), atual=filt.filter(l=>selSet.has(l.mes)), ant=filt.filter(l=>compSet.has(l.mes));
   const mA=metricas(atual), mP=metricas(ant);
   const porMes=meses.map(m=>metricas(atual.filter(l=>l.mes===m)));
 
@@ -359,7 +407,7 @@ function render(){
     const a=mA[k.id], p=mP[k.id], el=$('d_'+k.id);
     if(!ant.length||!p){ el.className='kpi-delta neutro'; el.textContent='Sem base de comparação'; }
     else { const v=(a-p)/Math.abs(p)*100, bom=(v>=0)===k.sobe; el.className='kpi-delta '+(Math.abs(v)<0.05?'neutro':bom?'bom':'ruim');
-      el.textContent=(v>=0?'▲ ':'▼ ')+fmt(Math.abs(v),'percentual')+' vs. '+n+(n>1?' meses anteriores':' mês anterior'); }
+      el.textContent=(v>=0?'▲ ':'▼ ')+fmt(Math.abs(v),'percentual')+' '+rotuloComp; }
     spark($('s_'+k.id),meses.map(rotuloMes),porMes.map(m=>m[k.id]),k.f);
   });
 
@@ -394,7 +442,7 @@ function render(){
 function renderMatriz(atual,meses,filt){
   const dim = estado.modo==='CONS' ? 'op' : campoDim();
   $('tMatriz').textContent='Evolução mensal por '+(estado.modo==='CONS'?'operação':nomeDim().toLowerCase());
-  const anterior=mesAnt(meses[0]), comAnt=atual.concat(filt.filter(l=>l.mes===anterior));
+  const anteriores=new Set(meses.map(mesAnt).filter(m=>!meses.includes(m))), comAnt=atual.concat(filt.filter(l=>anteriores.has(l.mes)));
   const linhas={}; comAnt.forEach(l=>{ const k=l[dim]; (linhas[k]=linhas[k]||{})[l.mes]=(linhas[k][l.mes]||0)+l.valor; });
   const totLinha=k=>meses.reduce((s,m)=>s+(linhas[k][m]||0),0);
   const chaves=Object.keys(linhas).filter(k=>totLinha(k)>0).sort((a,b)=>totLinha(b)-totLinha(a));
@@ -467,12 +515,14 @@ document.querySelectorAll('.segmento button').forEach(b=>b.onclick=()=>{
   try{ localStorage.setItem('fat_modo',estado.modo); }catch(e){}
   montarFiltros(); render();
 });
-$('fIni').onchange=e=>{estado.ini=+e.target.value; render();};
-$('fFim').onchange=e=>{estado.fim=+e.target.value; render();};
+$('msBtn').onclick=e=>{ e.stopPropagation(); const p=$('msPainel'); p.hidden=!p.hidden; $('msBtn').setAttribute('aria-expanded',!p.hidden); };
+$('msPainel').onclick=e=>{ e.stopPropagation(); const b=e.target.closest('button'); if(b) alternarPeriodo(b); };
+document.addEventListener('click',()=>{ if(!$('msPainel').hidden){ $('msPainel').hidden=true; $('msBtn').setAttribute('aria-expanded','false'); } });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&!$('msPainel').hidden){ $('msPainel').hidden=true; $('msBtn').setAttribute('aria-expanded','false'); $('msBtn').focus(); } });
 $('fTipo').onchange=e=>{estado.tipo=e.target.value; estado.dim=''; montarFiltros(); render();};
 $('fDim').onchange=e=>{estado.dim=e.target.value; render();};
 $('fStatus').onchange=e=>{estado.status=e.target.value; render();};
-$('btnLimpar').onclick=()=>{ Object.assign(estado,{ini:null,fim:null,tipo:'',dim:'',status:''}); montarFiltros(); render(); };
+$('btnLimpar').onclick=()=>{ Object.assign(estado,{sel:null,tipo:'',dim:'',status:''}); $('msPainel').hidden=true; montarFiltros(); render(); };
 $('btnAtualizar').onclick=carregar;
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',render);
 montarFiltros(); carregar();

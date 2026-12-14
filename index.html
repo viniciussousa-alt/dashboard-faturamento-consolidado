@@ -250,6 +250,7 @@ function statusDe(pago, venc, semControle){
 function normalizarSFS(txt){
   const {col,rows}=parseCSV(txt), can=canonizador();
   const c={ref:col('Referência'),per:col('Quinzena'),venc:col('Data de Vencimento'),pag:col('Data de Pagamento'),emp:col('Empresa'),nf:col('N° NF'),val:col("Valor NF'e"),cia:col('Companhia')};
+  const cExt=col('Extravio/ Descontos','Extravio/Descontos','Extravio'); // opcional
   const faltando=Object.entries(c).filter(([,i])=>i<0).map(([k])=>k);
   if(faltando.length) throw new Error('SFS: colunas não encontradas no cabeçalho ('+faltando.join(', ')+').');
   const out=[];
@@ -259,7 +260,7 @@ function normalizarSFS(txt){
     const venc=data(r[c.venc]), pago=!!(r[c.pag]||'').trim();
     out.push({op:'SFS', cliente:can(r[c.cia])||can(r[c.emp])||'(sem cliente)', unidade:(r[c.emp]||'').trim(),
       nf:(r[c.nf]||'').trim(), ref, mes:chaveMes(ref), periodicidade:(r[c.per]||'').trim(),
-      venc, valor, status:statusDe(pago,venc,false)});
+      venc, valor, extravio:cExt>=0?(Math.abs(num(r[cExt]))||0):0, status:statusDe(pago,venc,false)});
   });
   return out;
 }
@@ -287,7 +288,7 @@ function normalizarEDSP(txt){
     const tipo=(r[c.tipo]||'').trim().toUpperCase()||'EDSP';
     out.push({op:tipo, cliente:'Amazon', unidade:(r[c.loc]||'').trim()||(c.local>=0?(r[c.local]||'').trim():'')||'(sem localidade)',
       nf:c.nf>=0?(r[c.nf]||'').trim():'', ref, mes:chaveMes(ref), periodicidade:'Semanal',
-      venc, valor, status:statusDe(pago,venc,ref<EDSP_INICIO_CONTROLE)});
+      venc, valor, extravio:0, status:statusDe(pago,venc,ref<EDSP_INICIO_CONTROLE)});
   });
   return out;
 }
@@ -367,13 +368,14 @@ function montarFiltros(){
 function metricas(ls){
   const soma=f=>ls.filter(f).reduce((s,l)=>s+l.valor,0);
   return { faturado:soma(()=>true), recebido:soma(l=>l.status==='Recebido'),
-    aberto:soma(l=>l.status==='Aberto'||l.status==='Vencido'), vencido:soma(l=>l.status==='Vencido'), nfs:ls.length };
+    aberto:soma(l=>l.status==='Aberto'||l.status==='Vencido'), vencido:soma(l=>l.status==='Vencido'), extravio:ls.reduce((s,l)=>s+(l.extravio||0),0), nfs:ls.length };
 }
 const KPIS=[
   {id:'faturado',titulo:'Faturado',f:'moeda',sobe:true},
   {id:'recebido',titulo:'Recebido',f:'moeda',sobe:true},
   {id:'aberto',titulo:'Em aberto',f:'moeda',sobe:false},
   {id:'vencido',titulo:'Vencido',f:'moeda',sobe:false},
+  {id:'extravio',titulo:'Extravio',f:'moeda',sobe:false},
   {id:'nfs',titulo:'Nº de notas',f:'inteiro',sobe:true}
 ];
 
@@ -402,9 +404,11 @@ function render(){
   const porMes=meses.map(m=>metricas(atual.filter(l=>l.mes===m)));
 
   // KPIs
-  $('kpis').innerHTML=KPIS.map(k=>`<div class="card"><p class="kpi-titulo">${k.titulo}</p><p class="kpi-valor">${fmt(mA[k.id],k.f)}</p><p class="kpi-delta" id="d_${k.id}"></p><div class="spark"><canvas id="s_${k.id}"></canvas></div></div>`).join('');
+  const semExtravio = estado.modo==='EDSP';
+  $('kpis').innerHTML=KPIS.map(k=>`<div class="card"><p class="kpi-titulo">${k.titulo}</p><p class="kpi-valor">${k.id==='extravio'&&semExtravio?'–':fmt(mA[k.id],k.f)}</p><p class="kpi-delta" id="d_${k.id}"></p><div class="spark"><canvas id="s_${k.id}"></canvas></div></div>`).join('');
   KPIS.forEach(k=>{
     const a=mA[k.id], p=mP[k.id], el=$('d_'+k.id);
+    if(k.id==='extravio'&&semExtravio){ el.className='kpi-delta neutro'; el.textContent='Não registrado na base EDSP'; return; }
     if(!ant.length||!p){ el.className='kpi-delta neutro'; el.textContent='Sem base de comparação'; }
     else { const v=(a-p)/Math.abs(p)*100, bom=(v>=0)===k.sobe; el.className='kpi-delta '+(Math.abs(v)<0.05?'neutro':bom?'bom':'ruim');
       el.textContent=(v>=0?'▲ ':'▼ ')+fmt(Math.abs(v),'percentual')+' '+rotuloComp; }
